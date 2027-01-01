@@ -3,8 +3,8 @@
 201 RCDATA "engine.ps1"
 202 RCDATA "install.ps1"
 1 VERSIONINFO
-FILEVERSION 1,4,0,0
-PRODUCTVERSION 1,4,0,0
+FILEVERSION 1,4,2,0
+PRODUCTVERSION 1,4,2,0
 FILEOS 0x40004
 FILETYPE 1
 BEGIN
@@ -13,9 +13,9 @@ BEGIN
  BLOCK "040904B0"
  BEGIN
  VALUE "FileDescription", "Claude Freezer"
- VALUE "FileVersion", "1.4.0"
+ VALUE "FileVersion", "1.4.2"
  VALUE "ProductName", "Claude Freezer"
- VALUE "ProductVersion", "1.4"
+ VALUE "ProductVersion", "1.4.2"
  END
  END
  BLOCK "VarFileInfo"

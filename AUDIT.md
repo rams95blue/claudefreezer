@@ -1,3 +1,15 @@
+# Claude Freezer 1.4.2 testing
+
+PowerShell simulations covered missing markers, explicit recovery, refused writes, an already running service, stale live startup state, repeat after a simulated reboot, Manual recovery and unexpected registry values. The 32 mock routing cases and 144 C++ guard cases passed again. Native Windows behavior remains unverified.
+
+# Claude Freezer 1.4.1 testing
+
+PowerShell 7 on Linux parsed the scripts and passed the 32 guard-routing cases and simulated Cowork tests. These cover access denial, rejected writes, unexpected service paths, repeated Freeze, manual rollback and watcher behavior. The C++ test passed all 144 guard combinations.
+
+On a Windows test system, compare the output of VerifyFreeze.ps1 before and after Freeze, after a reboot and after Unfreeze. For an initial baseline without Freezer settings, record the service state and startup mode in Services first. Check delayed automatic start separately. The service manager and registry were simulated during development.
+
+## Prior release audit
+
 # Claude Freezer 1.4 code audit
 
 Scope covers the v1.3 Win32 controller, elevated worker, Windows PowerShell

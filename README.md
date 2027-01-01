@@ -5,7 +5,7 @@
 <h1 align="center">Claude Freezer</h1>
 
 <p align="center">
-  <strong>v1.4 · Windows x64 · Portable</strong><br>
+  <strong>v1.4.2 · Windows x64 · Portable</strong><br>
   Pause Claude Desktop between sessions and restore access when you need it.
 </p>
 
@@ -15,11 +15,15 @@ Claude Freezer closes Claude Desktop and its helpers, stops the Cowork service, 
   <img src="assets/screenshot.png" width="600" alt="Claude Freezer v1.4 main window with both optional guards switched off">
 </p>
 
-*Captured from the included v1.4 executable under Wine in an isolated VM without Claude installed. This preview shows the interface only. Windows service and firewall behavior still needs testing.*
+*Captured from the previous v1.4 executable under Wine in an isolated VM without Claude installed. This preview shows the interface only. Windows service and firewall behavior still needs testing.*
+
+## Cowork recovery in v1.4.2
+
+See the [release notes](RELEASE.md) for the missing marker recovery prompt, restart handling and verification steps.
 
 ## Quick start
 
-1. Download [ClaudeFreezer_v1.4.exe](bin/ClaudeFreezer_v1.4.exe) or build it from [source](src/). The included binary is unsigned. Its SHA-256 digest is in [SHA256SUMS](SHA256SUMS).
+1. Download [ClaudeFreezer_v1.4.2.exe](bin/ClaudeFreezer_v1.4.2.exe) or build it from [source](src/). The included binary is unsigned. Its SHA-256 digest is in [SHA256SUMS](SHA256SUMS).
 2. Open it normally. Approve the Windows administrator prompt when you choose an action.
 3. Save any work in Claude and Cowork. Select **Freeze** and review the change report in **Activity**.
 4. Select **Unfreeze** to restore access. Switch off **Launch on unlock** first if you want Claude to stay closed.
@@ -27,7 +31,7 @@ Claude Freezer closes Claude Desktop and its helpers, stops the Cowork service, 
 > [!WARNING]
 > Changes apply to all Windows accounts. Freezing can forcibly close processes and discard unsaved work. The utility targets the `Claude_pzs8sxrjxfjjc` Windows package and `CoworkVMService`. Other installation formats are outside its scope.
 
-**Upgrading from v1.3 or earlier?** Close the previous window and choose **Stop guards** in v1.4 to remove old scheduled tasks while keeping your current restrictions. Opening the new version alone leaves existing tasks in place.
+**Upgrading from v1.3 or earlier?** Close the previous window and choose **Stop guards** in v1.4.2 to remove old scheduled tasks while keeping your current restrictions. Opening the new version alone leaves existing tasks in place.
 
 ## Controls
 
@@ -65,10 +69,10 @@ If the GUI is unavailable, run **one** of the following commands from the reposi
 
 ```powershell
 # Stop both guards and keep current restrictions
-.\bin\ClaudeFreezer_v1.4.exe /apply 6 0 1 0
+.\bin\ClaudeFreezer_v1.4.2.exe /apply 6 0 1 0
 
 # Alternatively, restore access without launching Claude
-.\bin\ClaudeFreezer_v1.4.exe /apply 3 0 1 0
+.\bin\ClaudeFreezer_v1.4.2.exe /apply 3 0 1 0
 ```
 
 Keep `HKLM\SOFTWARE\ClaudeFreezer81C2` until cleanup succeeds. It stores rollback data and activity history. Unfreeze before removing the utility if you want to undo its changes.
@@ -82,7 +86,7 @@ python -m pip install ziglang==0.13.0
 .\src\build.cmd
 ```
 
-The build writes `src\ClaudeFreezer_v1.4.exe`. The prebuilt release in `bin\` stays unchanged.
+The build writes `src\ClaudeFreezer_v1.4.2.exe`. The prebuilt release in `bin\` stays unchanged.
 
 [Guard option tests](tests/guard_options.cpp) exercise the C++ routing logic. The [PowerShell routing test](tests/guard_routing.ps1) uses mock tasks. Neither exercises the real Windows firewall or Task Scheduler.
 

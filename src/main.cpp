@@ -16,7 +16,7 @@ bool elevated(){
  if(!OpenProcessToken(GetCurrentProcess(),TOKEN_QUERY,&t))return false;
  GetTokenInformation(t,TokenElevation,&e,sizeof(e),&n);CloseHandle(t);return e.TokenIsElevated;
 }
-int worker(LPCWSTR mode,int g,int len,int cow,ULONGLONG request){
+int worker(LPCWSTR mode,int g,int len,int cow,ULONGLONG request,bool recovery){
  if(!elevated())return 10;
  WCHAR sys[MAX_PATH],ps[512],cmd[2048],sidstr[256]=L"none";
  DWORD total=0;
@@ -35,7 +35,7 @@ int worker(LPCWSTR mode,int g,int len,int cow,ULONGLONG request){
  if(f&&SUCCEEDED(f(family,&sid))){
   if(ConvertSidToStringSidW(sid,&s)){cp(sidstr,s);LocalFree(s);}FreeSid(sid);
  }
- fmt(cmd,L"\"%ls\" -NoLogo -NoProfile -NonInteractive -Command \"try { $raw=[Console]::In.ReadToEnd(); if($raw.Length -ne %lu){throw 'Incomplete embedded script'}; $body=$raw -split '#---FREEZER---#',2; $source=$body[1]; . ([scriptblock]::Create($body[0])); & ([scriptblock]::Create($source)) '%ls' '%ls' '%d' '%ls' '%ls' '%ls' '%llu'; exit 0 } catch { [Console]::Error.WriteLine($_.Exception.Message);exit 9 }\"",ps,total,mode,(g&1)?L"yes":L"no",len,cow?L"yes":L"no",sidstr,(g&2)?L"yes":L"no",request);
+ fmt(cmd,L"\"%ls\" -NoLogo -NoProfile -NonInteractive -Command \"try { $raw=[Console]::In.ReadToEnd(); if($raw.Length -ne %lu){throw 'Incomplete embedded script'}; $body=$raw -split '#---FREEZER---#',2; $source=$body[1]; . ([scriptblock]::Create($body[0])); & ([scriptblock]::Create($source)) '%ls' '%ls' '%d' '%ls' '%ls' '%ls' '%llu' '%ls'; exit 0 } catch { [Console]::Error.WriteLine($_.Exception.Message);exit 9 }\"",ps,total,mode,(g&1)?L"yes":L"no",len,cow?L"yes":L"no",sidstr,(g&2)?L"yes":L"no",request,recovery?L"yes":L"no");
  SECURITY_ATTRIBUTES sa={sizeof(sa),0,TRUE}; HANDLE in,send,out,recv;
  if(!CreatePipe(&in,&send,&sa,65536)||!CreatePipe(&recv,&out,&sa,65536))return 11;
  SetHandleInformation(send,HANDLE_FLAG_INHERIT,0);SetHandleInformation(recv,HANDLE_FLAG_INHERIT,0);
@@ -189,16 +189,27 @@ void act(int id){
   dialog(L"Watcher is off",L"Temporary access needs the update watcher to refreeze Claude. Select Update watcher first, or choose Unfreeze for manual access.\r\n\r\nNo settings changed.",false,true);return;
  }
  if(id==14)fmt(msg,L"STOP GUARDS   /   All accounts\n\nRemove both Freezer tasks, including older versions. Release file locks and cancel any timer.\n\nFirewall, package and Cowork settings stay as they are. An open session will stay open until you freeze it manually.");
- if(id==1)fmt(msg,L"FREEZE   /   All accounts\n\nClose Claude and helpers, forcibly if needed. Save work first.\nDisable the package and Cowork service. Block traffic and save matching outbound allowances before disabling them.\n\n%ls\n\n%ls",choices.watcher?L"Watcher ON: SYSTEM checks at boot and every 2 minutes.":L"Watcher OFF: remove previous watcher. Reapply Freeze after updates.",choices.files?L"File guard ON: SYSTEM locks files every 15 seconds. Updates can be delayed.":L"File guard OFF: remove previous file task and release locks.");
+ if(id==1)fmt(msg,L"FREEZE   /   All accounts\n\nClose Claude and helpers, forcibly if needed. Save work first.\nDisable the package and Cowork service. If Windows denies service configuration, try saving Cowork Start=4 in HKLM. A restart may be needed.\nBlock traffic and save matching outbound allowances before disabling them.\n\n%ls\n\n%ls",choices.watcher?L"Watcher ON: SYSTEM checks at boot and every 2 minutes.":L"Watcher OFF: remove previous watcher. Reapply Freeze after updates.",choices.files?L"File guard ON: SYSTEM locks files every 15 seconds. Updates can be delayed.":L"File guard OFF: remove previous file task and release locks.");
  if(id==2)fmt(msg,L"UNFREEZE   /   All Windows accounts\n\n1. Release file locks and remove both Freezer tasks.\n2. Clear only package blocks set by Freezer.\n3. Restore the original Cowork startup setting and eligible running state. This can stop Cowork. Save work first.\n4. Restore only the outbound allowances disabled by Freezer.\n5. Delete Freezer firewall rules and verify cleanup.\n6. %ls\n\nNo timer or automatic refreeze. Local activity history is retained.",launch?L"Launch Claude after successful checks.":L"Keep Claude closed if it is currently closed.");
  if(id==3)fmt(msg,L"TEMPORARY ACCESS   /   %d minutes   /   All accounts\n\nRestore saved outbound allowances and clear Freezer blocks. %ls\nRelease file locks. Enable the SYSTEM watcher at boot and every 2 minutes. %ls\nIt can forcibly close Claude after exit, timeout or reboot. Save work first.\n\n%ls",minutes[lengthIndex],cow?L"Start Cowork.":L"Keep Cowork disabled.",choices.files?L"Start the file guard at refreeze.":L"File guard stays off.",launch?L"Launch Claude after checks.":L"Open Claude manually within four minutes.");
  if(id==12)fmt(msg,L"SCAN & REPAIR   /   Windows Firewall\n\nFrozen: verify blocks, replace damaged rules and disable matching outbound allows.\n\nUnfrozen or timed: restore saved allows and remove leftover Freezer blocks. No saved mode: inventory only.\n\nCompare local and active policy. Leave unrelated rules and ambiguous names alone. No service, package, timer or task changes.");
  WCHAR formatted[2000];int pos=0;
  for(int i=0;msg[i]&&pos<1997;++i){if(msg[i]==L'\n')formatted[pos++]=L'\r';formatted[pos++]=msg[i];}formatted[pos]=0;
  if(!dialog(id==14?L"Stop both guards?":id==12?L"Scan & Repair?":id==1?L"Freeze Claude?":id==2?L"Unfreeze Claude?":L"Start temporary access?",formatted,true,true))return;
+ bool recovery=false;
+ if(id==2){
+  WCHAR base[32],marker[32];getv("Original",base);getv("ServiceFallback",marker);
+  DWORD current=0,size=sizeof(current);
+  LONG status=RegGetValueW(HKEY_LOCAL_MACHINE,L"SYSTEM\\CurrentControlSet\\Services\\CoworkVMService",L"Start",RRF_RT_REG_DWORD,0,&current,&size);
+  if((status!=ERROR_SUCCESS||current==4)&&wcscmp(marker,L"yes")&&(!wcscmp(base,L"Auto")||!wcscmp(base,L"Manual"))){
+   fmt(msg,L"Saved Cowork startup: %ls.\r\n\r\nFreezer cannot confirm who disabled startup. It may have been changed in Autoruns or by an older version.\r\n\r\nContinue to restore this saved mode, including writing CoworkVMService\\Start if Windows denies service configuration. A restart may be needed.\r\n\r\nCancel leaves all settings unchanged.",base);
+   if(!dialog(L"Recover Cowork startup?",msg,true,true))return;
+   recovery=true;
+  }
+ }
  int action=id==14?6:id==12?5:id==3?4:id;
  FILETIME now;GetSystemTimeAsFileTime(&now);requestID=(((ULONGLONG)now.dwHighDateTime<<32)|now.dwLowDateTime)^GetCurrentProcessId();
- WCHAR self[32768],args[128];GetModuleFileNameW(0,self,countof(self));fmt(args,L"/apply %d %d %d %d %llu",action,choices.flags(action),lengthIndex,cow?1:0,requestID);
+ WCHAR self[32768],args[128];GetModuleFileNameW(0,self,countof(self));fmt(args,L"/apply %d %d %d %d %llu %d",action,choices.flags(action),lengthIndex,cow?1:0,requestID,recovery?1:0);
  SHELLEXECUTEINFOW se={};se.cbSize=sizeof(se);se.lpVerb=L"runas";se.lpFile=self;se.lpParameters=args;se.hwnd=win;se.fMask=SEE_MASK_NOCLOSEPROCESS;se.nShow=SW_HIDE;
  if(!ShellExecuteExW(&se)||!se.hProcess){fmt(message,L"Approval cancelled or unavailable  /  %lu",GetLastError());InvalidateRect(win,0,FALSE);return;}
  job=se.hProcess;repairing=id==12;stopping=id==14;pendingLaunch=(id==2||id==3)&&launch;for(int j=12;j<=14;j++)EnableWindow(buttons[j],FALSE);message[0]=0;
@@ -217,7 +228,7 @@ void paint(HDC d){
  box(d,0,0,601,655,bg,0);
  DrawIconEx(d,px(26),px(21),tray.hIcon,px(44),px(44),0,0,DI_NORMAL);
  label(d,82,17,300,31,L"Claude Freezer",head,ink);
- label(d,83,47,300,18,L"v1.4   /   WINDOWS x64",tiny,dim);
+ label(d,83,47,300,18,L"v1.4.2   /   WINDOWS x64",tiny,dim);
  
  box(d,26,84,548,167,panel,24);
  box(d,46,106,10,10,accent);
@@ -418,10 +429,10 @@ LRESULT CALLBACK proc(HWND h,UINT m,WPARAM w,LPARAM l){
 int WINAPI wWinMain(HINSTANCE app,HINSTANCE,LPWSTR args,int){
  inst=app;SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32);
  if(*args){
-  int id,g,len,c;unsigned long long request=0;
-  int fields=swscanf(args,L"/apply %d %d %d %d %llu",&id,&g,&len,&c,&request);
-  if(fields<4||!validRequest(id,g,len,c))return 13;
-  return worker(id==6?L"stop":id==5?L"repair":id==1?L"freeze":id==4?L"open":L"restore",g,minutes[len],c,request);
+  int id,g,len,c,recovery=0;unsigned long long request=0;
+  int fields=swscanf(args,L"/apply %d %d %d %d %llu %d",&id,&g,&len,&c,&request,&recovery);
+  if((recovery&&(id!=2||recovery!=1))||fields<4||!validRequest(id,g,len,c))return 13;
+  return worker(id==6?L"stop":id==5?L"repair":id==1?L"freeze":id==4?L"open":L"restore",g,minutes[len],c,request,recovery!=0);
  }
 
  CoInitializeEx(0,COINIT_APARTMENTTHREADED);

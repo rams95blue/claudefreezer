@@ -1,4 +1,4 @@
-param($action='watch',$guard='no',$length='60',$cowork='no',$sid='',$fileOpt='no',$requestId='')
+param($action='watch',$guard='no',$length='60',$cowork='no',$sid='',$fileOpt='no',$requestId='',$recover='no')
 $ErrorActionPreference='Stop'
 $ProgressPreference='SilentlyContinue'
 $sys=[Environment]::SystemDirectory
@@ -228,37 +228,91 @@ function FindCoworkService {
  if($v -and ($paths -notcontains $v.PathName.Trim([char]34) -or $v.PathName.Trim([char]34) -notlike '*\app\resources\cowork-svc.exe')){throw 'Unknown service image. No service change made.'}
  $v
 }
+function ReadStart {
+ $p=Get-ItemProperty -LiteralPath $serviceKey
+ if($p.Start -isnot [int] -or $p.Start -notin 2,3,4 -or $p.ImagePath.Trim([char]34) -ne $v.PathName.Trim([char]34)){throw 'Cowork registry identity or Start mismatch'}
+ return $p
+}
+function ConfigureStart($arg){
+ $out=& ($sys+'\sc.exe') config $svc 'start=' $arg 2>&1
+ $code=$LASTEXITCODE
+ record 'Service configuration' ('sc.exe config '+$svc+' start= '+$arg+' / exit '+$code+' '+($out -join ' '))
+ return $code
+}
+function ChangeStart {
+ $arg=@{Auto='auto';Manual='demand';Disabled='disabled'}[$start]
+ $want=@{Auto=2;Manual=3;Disabled=4}[$start]
+ if(!$want){throw 'Unknown Cowork rollback mode'}
+ $delay=$start -eq 'Auto' -and (val 'Delayed') -eq '1'
+ if($delay){$arg='delayed-auto'}
+ if($v.StartMode -eq $start -and $p.Start -eq $want -and ($start -ne 'Auto' -or [bool]$p.DelayedAutoStart -eq $delay)){return}
+ $rc=ConfigureStart $arg
+ if($rc -eq 0){
+  if($start -eq 'Disabled' -and $p.Start -ne 4 -and (ReadStart).Start -eq 4){put 'ServiceFallback' 'yes'}
+  return
+ }
+ if($rc -ne 5 -or $action -notin 'freeze','restore'){throw ('Cowork configuration failed / Win32 '+$rc)}
+ $fresh=ReadStart
+ if($fresh.Start -eq $want){return}
+ if($fresh.Start -ne $p.Start){throw 'Concurrent Cowork startup change. Retry.'}
+ if($action -eq 'restore' -and (val 'ServiceFallback') -ne 'yes'){
+  if($recover -ne 'yes' -or $fresh.Start -ne 4 -or $start -notin 'Auto','Manual' -or $start -ne (val 'Original')){throw 'Cowork restore requires confirmed recovery. Use Unfreeze in the GUI.'}
+  record 'Cowork recovery' ('Confirmed disabled startup -> '+$start)
+ }
+ $again=FindCoworkService
+ if(!$again -or $again.PathName -ne $v.PathName -or (ReadStart).Start -ne $fresh.Start){throw 'Cowork changed during configuration. Retry.'}
+ Set-ItemProperty -LiteralPath $serviceKey -Name Start -Value ([int]$want) -ErrorAction Stop
+ if((ReadStart).Start -ne $want){throw 'Cowork Start write did not persist'}
+ if($action -eq 'freeze'){put 'ServiceFallback' 'yes'}
+ record 'Service registry fallback' ($serviceKey+'\Start   '+$p.Start+' -> '+$want+'   /   sc.exe access denied')
+}
 function applyService($mode){
  $v=FindCoworkService
- if(!$v){put 'Service' 'Absent';return}
+ if(!$v){
+  put 'Service' 'Absent'
+  if($mode -eq 'restore' -and (val 'Original')){throw 'Cowork absent. Keeping rollback settings.'}
+  return
+ }
  if($mode -eq 'restore' -and !(val 'Original')){return}
- if($mode -eq 'freeze' -and ($v.State -ne 'Stopped' -or $v.StartMode -ne 'Disabled')){note ('Cowork service: '+$v.StartMode+' / '+$v.State)}
+ $serviceKey='HKLM:\SYSTEM\CurrentControlSet\Services\'+$svc
+ $p=ReadStart
  if(!(val 'Original')){
-  $d=(Get-ItemProperty -LiteralPath ('HKLM:\SYSTEM\CurrentControlSet\Services\'+$svc)).DelayedAutoStart
-  put 'Original' $v.StartMode
-  put 'Delayed' ([int]$d)
+  put 'Delayed' ([int]$p.DelayedAutoStart)
   put 'WasRunning' $v.State
+  put 'Original' (@{2='Auto';3='Manual';4='Disabled'}[$p.Start])
  }
  $before=$v.StartMode+' / '+$v.State
  $start='Disabled'
- if($mode -eq 'restore'){$start=@{Auto='Automatic';Manual='Manual';Disabled='Disabled'}[(val 'Original')]}
+ if($mode -eq 'restore'){$start=val 'Original'}
  if($mode -eq 'open' -and (val 'Cowork') -eq 'yes'){$start='Manual'}
- if($start -eq 'Automatic' -and (val 'Delayed') -eq '1'){
-  & ($sys+'\sc.exe') config $svc 'start=' 'delayed-auto' | Out-Null
-  if($LASTEXITCODE){throw 'Cannot restore delayed start'}
- }elseif($v.StartMode -ne $start){Set-Service -Name $svc -StartupType $start}
- if($mode -eq 'restore'){$run=((val 'WasRunning') -eq 'Running' -and $start -ne 'Disabled')}else{$run=($start -eq 'Manual')}
- $obj=Get-Service -Name $svc
- if($run -and $obj.Status -ne 'Running'){Start-Service -Name $svc}
- if(!$run -and $obj.Status -ne 'Stopped'){
-  $obj.Stop()
-  $obj.WaitForStatus('Stopped',[timespan]::FromSeconds(20))
+ $run=$start -ne 'Disabled' -and ($mode -eq 'open' -or (val 'WasRunning') -eq 'Running')
+ $priorErrors=$errors.Count
+ protect {ChangeStart}
+ protect {
+  $obj=Get-Service -Name $svc
+  if($run -and $obj.Status -ne 'Running'){
+   $live=FindCoworkService
+   if($errors.Count -ne $priorErrors -or !$live -or $live.StartMode -ne $start -or (ReadStart).Start -ne (@{Auto=2;Manual=3}[$start])){
+    record 'Cowork start deferred' 'Waiting for verified startup mode.'
+    return
+   }
+   Start-Service -Name $svc
+   $obj.WaitForStatus('Running',[timespan]::FromSeconds(20))
+  }
+  if(!$run -and $obj.Status -ne 'Stopped'){
+   if($obj.Status -ne 'StopPending'){$obj.Stop()}
+   $obj.WaitForStatus('Stopped',[timespan]::FromSeconds(20))
+  }
  }
  $v=FindCoworkService
+ if(!$v){throw 'Cowork vanished during verification'}
  $after=$v.StartMode+' / '+$v.State
  put 'Service' $after
- if($before -ne $after){record 'Services changed' ($svc+'   '+$before+' -> '+$after+'   '+$v.PathName)}
- if($start -eq 'Disabled' -and ($v.State -ne 'Stopped' -or $v.StartMode -ne 'Disabled')){throw 'Service still active'}
+ $saved=(ReadStart).Start
+ record 'Cowork verification' ($svc+'   '+$before+' -> '+$after+' / Start='+$saved+'   '+$v.PathName)
+ if($saved -ne (@{Auto=2;Manual=3;Disabled=4}[$start])){warn ('Cowork saved startup mismatch. Expected '+$start)}
+ elseif($v.StartMode -ne $start){warn ('Cowork startup saved as '+$start+' but Windows still reports '+$v.StartMode+'. Restart Windows and repeat the same action to verify.')}
+ if(($run -and $v.State -ne 'Running') -or (!$run -and $v.State -ne 'Stopped')){warn ('Cowork runtime mismatch / '+$v.State)}
 }
 function ClaudeAllows($store){
  $rx='^[a-z]:\\(?:Program Files\\)?WindowsApps\\Claude_\d+(?:\.\d+){3}_[a-z0-9]+_[a-z0-9.-]*_pzs8sxrjxfjjc\\(?:(?!\.\.?\\)[^\\:*?]+\\)*[^\\:*?]+\.exe$'
@@ -582,7 +636,7 @@ try {
   }
   if($action -ne 'watch' -or (val 'Result') -ne 'OK' -or $mode -ne $prior){note ('Applied '+$mode)}
   if($mode -eq 'restore'){
-   foreach($k in @($r.GetValueNames())){if($k -like 'Owned.*' -or $k -in 'Original','WasRunning','Delayed'){$r.DeleteValue($k,$false)}}
+   foreach($k in @($r.GetValueNames())){if($k -like 'Owned.*' -or $k -in 'Original','WasRunning','Delayed','ServiceFallback'){$r.DeleteValue($k,$false)}}
   }
   put 'Error' ''
   if($action -ne 'watch'){put 'RepairResult' 'OK'}

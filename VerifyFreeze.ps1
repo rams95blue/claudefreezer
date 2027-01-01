@@ -5,6 +5,14 @@ if(!$cfg){throw 'No Freezer settings found'}
 'Mode: '+$cfg.GetValue('Mode')
 'Update watcher preference: '+$cfg.GetValue('Guard','unknown')
 'File guard preference: '+$cfg.GetValue('FileGuard','unknown or legacy')
+$cow=Get-CimInstance Win32_Service -Filter 'Name=''CoworkVMService'''
+if($cow){
+ $saved=Get-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Services\CoworkVMService'
+ 'Cowork live / '+$cow.State+' / '+$cow.StartMode+' / '+$cow.PathName
+ 'Cowork saved Start='+$saved.Start+' (2 automatic, 3 manual, 4 disabled)'
+ 'Cowork rollback / '+$cfg.GetValue('Original','none')+' / '+$cfg.GetValue('WasRunning','none')
+ if($cfg.GetValue('Mode') -eq 'freeze' -and ($cow.State -ne 'Stopped' -or $cow.StartMode -ne 'Disabled' -or $saved.Start -ne 4)){Write-Warning 'Cowork freeze unconfirmed'}
+}else{'Cowork service absent'}
 $tasks=@(Get-ScheduledTask | Where-Object {$_.TaskPath -eq '\' -and $_.TaskName -in 'ClaudeFreezer-Guard-81C2','ClaudeFreezer-Files-81C2'})
 'Freezer task names present: '+$tasks.Count
 foreach($job in $tasks){$job.TaskName+' / '+$job.State+' / '+$job.Description}
